@@ -11,6 +11,36 @@ async function api(p, m = 'GET', b) {
 const inp = (id, label, type = 'text', extra = '') => `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
 const val = id => $('#' + id).value;
 const msg = (t, ok) => { const m = $('#msg'); m.className = ok ? 'ok' : 'err'; m.style.fontWeight = '600'; m.textContent = t; if (t) m.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+async function fetchPdfUrl(no) {
+  const r = await fetch(`/api/invoices/${encodeURIComponent(no)}/pdf`, { headers: { 'X-VJ': '1' } });
+  if (r.status === 401) { let d = {}; try { d = await r.json(); } catch {} showAuth('login', d.error); throw new Error(d.error || 'Please sign in'); }
+  if (!r.ok) { let d = {}; try { d = await r.json(); } catch {} throw new Error(d.error || 'Could not generate PDF'); }
+  return URL.createObjectURL(await r.blob());
+}
+function downloadBlobUrl(url, no) {
+  const a = document.createElement('a'); a.href = url; a.download = `${no}.pdf`; document.body.appendChild(a); a.click(); a.remove();
+}
+let activePdfUrl = null;
+function closePdfModal() {
+  $('#pdfModal').style.display = 'none';
+  $('#pdfFrame').src = 'about:blank';
+  if (activePdfUrl) { URL.revokeObjectURL(activePdfUrl); activePdfUrl = null; }
+}
+$('#mClose').onclick = closePdfModal;
+$('#pdfModal').onclick = e => { if (e.target.id === 'pdfModal') closePdfModal(); };
+async function openPdf(no, download = false) {
+  try {
+    const url = await fetchPdfUrl(no);
+    if (download) { downloadBlobUrl(url, no); setTimeout(() => URL.revokeObjectURL(url), 5000); return; }
+    closePdfModal(); activePdfUrl = url;
+    $('#pdfTitle').textContent = `Invoice ${no}`;
+    $('#pdfFrame').src = url;
+    $('#mDl').href = url; $('#mDl').download = `${no}.pdf`;
+    $('#mTab').onclick = () => window.open(url, '_blank');
+    $('#mPrint').onclick = () => { try { $('#pdfFrame').contentWindow.focus(); $('#pdfFrame').contentWindow.print(); } catch { window.open(url, '_blank'); } };
+    $('#pdfModal').style.display = 'flex';
+  } catch (e) { alert(e.message); }
+}
 
 // ---------- auth screens ----------
 function showAuth(mode, note) {
@@ -31,11 +61,20 @@ function showAuth(mode, note) {
       else { await api('/reset', 'POST', body); showAuth('login', 'Password updated. Please sign in.'); }
     } catch (e) { msg(e.message); }
   };
+  a.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') $('#go').click(); });
 }
-let idle; const IDLE = 5 * 60 * 1000;
-function bump() { clearTimeout(idle); idle = setTimeout(() => api('/logout', 'POST').finally(() => showAuth('login', 'Locked after 5 minutes of inactivity.')), IDLE); }
-['click', 'keydown', 'mousemove'].forEach(e => document.addEventListener(e, () => { if ($('#app').style.display === 'block') bump(); }, { passive: true }));
-function enter() { $('#auth').style.display = 'none'; $('#app').style.display = 'block'; bump(); go('dash'); }
+let idle, lastPing = 0; const IDLE = 5 * 60 * 1000;
+function bump(keepServerAlive) {
+  clearTimeout(idle);
+  idle = setTimeout(() => api('/logout', 'POST').finally(() => showAuth('login', 'Locked after 5 minutes of inactivity.')), IDLE);
+  if (keepServerAlive && Date.now() - lastPing > 60000) {
+    lastPing = Date.now();
+    fetch('/api/ping', { method: 'POST', headers: { 'X-VJ': '1' } }).catch(() => {});
+  }
+}
+['click', 'keydown'].forEach(e => document.addEventListener(e, () => { if ($('#app').style.display === 'block') bump(true); }, { passive: true }));
+document.addEventListener('mousemove', () => { if ($('#app').style.display === 'block') bump(false); }, { passive: true });
+function enter() { $('#auth').style.display = 'none'; $('#app').style.display = 'block'; lastPing = Date.now(); bump(false); go('dash'); }
 $('#lock').onclick = () => api('/logout', 'POST').then(() => showAuth('login'));
 document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
 async function go(v) {
@@ -47,9 +86,13 @@ const bars = (data, h = 160) => { const mx = Math.max(1, ...data.map(d => d.valu
     return `<rect x="${i * w + 4}" y="${h - bh}" width="${w - 6}" height="${bh}" fill="#B8902F"><title>${esc(d.label)}: ${inr(d.value)}</title></rect>${data.length <= 16 ? `<text x="${i * w + w / 2}" y="${h + 14}" font-size="9" text-anchor="middle">${esc(d.label.slice(5))}</text>` : ''}`; }).join('') + '</svg>'; };
 const invTable = rows => `<table><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Mobile</th><th>Mode</th><th>Total</th><th>Status</th><th></th></tr>` +
   rows.map(r => `<tr><td>${esc(r.invoice_no)}</td><td>${r.invoice_date}</td><td>${esc(r.customer)}</td><td>${esc(r.mobile)}</td><td>${esc(r.payment_mode)}</td><td>${inr(r.total_paise)}</td><td>${r.status}</td>
-  <td><a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf" target="_blank">PDF</a>${r.status === 'FINAL' ? ` · <a data-cancel="${esc(r.invoice_no)}">Cancel</a>` : ''}</td></tr>`).join('') + '</table>';
-function bindCancel(reload) { document.querySelectorAll('[data-cancel]').forEach(a => a.onclick = async () => { const reason = prompt('Reason for cancelling ' + a.dataset.cancel + '?'); if (!reason) return;
-  try { await api(`/invoices/${encodeURIComponent(a.dataset.cancel)}/cancel`, 'POST', { reason }); reload(); } catch (e) { alert(e.message); } }); }
+  <td><a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf" data-pdf="${esc(r.invoice_no)}">View PDF</a> · <a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf?download=1" data-dl="${esc(r.invoice_no)}">Download</a>${r.status === 'FINAL' ? ` · <a data-cancel="${esc(r.invoice_no)}">Cancel</a>` : ''}</td></tr>`).join('') + '</table>';
+function bindCancel(reload) {
+  document.querySelectorAll('[data-pdf]').forEach(a => a.onclick = e => { e.preventDefault(); openPdf(a.dataset.pdf, false); });
+  document.querySelectorAll('[data-dl]').forEach(a => a.onclick = e => { e.preventDefault(); openPdf(a.dataset.dl, true); });
+  document.querySelectorAll('[data-cancel]').forEach(a => a.onclick = async () => { const reason = prompt('Reason for cancelling ' + a.dataset.cancel + '?'); if (!reason) return;
+    try { await api(`/invoices/${encodeURIComponent(a.dataset.cancel)}/cancel`, 'POST', { reason }); reload(); } catch (e) { alert(e.message); } });
+}
 
 const views = {
   async dash() {
@@ -82,17 +125,40 @@ const views = {
     $('#calc').onclick = async () => { try { const b = await api('/calc', 'POST', payload()); msg('', true);
       $('#prev').innerHTML = `<h3>Breakdown</h3><table><tr><th>Item</th><th>Net wt</th><th>Gold value</th><th>Making</th><th>Taxable</th><th>Tax</th><th>Amount</th></tr>${b.items.map(i => `<tr><td>${esc(i.name)}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.goldValue)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.taxablePaise)}</td><td>${inr(i.taxPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
       <p>Subtotal ${inr(b.subtotal)} · Discount ${inr(b.discount)} · Taxable ${inr(b.taxable)} · CGST ${inr(b.cgst)} · SGST ${inr(b.sgst)} · IGST ${inr(b.igst)} · Rounding ${inr(b.rounding)}</p><h2>Payable ${inr(b.total)}</h2>`; } catch (e) { msg(e.message); } };
-    $('#save').onclick = async () => { try { await api('/calc', 'POST', payload()); } catch (e) { return msg(e.message + ' (check Gold rate and GST % on every item)'); }
+    $('#save').onclick = async () => {
+      const btn = $('#save'); if (btn.disabled) return;
+      try { await api('/calc', 'POST', payload()); } catch (e) { return msg(e.message + ' (check Gold rate and GST % on every item)'); }
       if (!confirm('Finalise this invoice? It cannot be edited afterwards.')) return;
-      try { const r = await api('/invoices', 'POST', payload()); window.open(`/api/invoices/${encodeURIComponent(r.invoiceNo)}/pdf`, '_blank'); msg(`Saved ${r.invoiceNo} — ${inr(r.total)}. PDF opened in a new tab (allow pop-ups if it did not).`, true); } catch (e) { msg(e.message); } };
+      btn.disabled = true; btn.textContent = 'Saving...';
+      try {
+        const r = await api('/invoices', 'POST', payload());
+        msg(`Saved ${r.invoiceNo} — ${inr(r.total)}.`, true);
+        $('#prev').innerHTML = `<div class="item"><h3>Invoice ${esc(r.invoiceNo)} Saved (${inr(r.total)})</h3>
+          <button class="p" id="openPdf">Open / Print PDF</button>
+          <button class="s" id="dlPdf" style="margin-left:8px">Download PDF</button>
+          <div id="pdfPreviewWrap" style="margin-top:12px"></div></div>`;
+        $('#openPdf').onclick = () => openPdf(r.invoiceNo, false);
+        $('#dlPdf').onclick = () => openPdf(r.invoiceNo, true);
+        try {
+          const url = await fetchPdfUrl(r.invoiceNo);
+          $('#pdfPreviewWrap').innerHTML = `<iframe src="${url}" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+        } catch (pdfErr) {
+          $('#pdfPreviewWrap').innerHTML = `<p class="err">Preview unavailable (${esc(pdfErr.message)}). Use Open or Download PDF above.</p>`;
+        }
+      } catch (e) { msg(e.message); }
+      finally { btn.disabled = false; btn.textContent = 'Save & generate PDF'; }
+    };
   },
   async search() {
     $('#main').innerHTML = `<h2>Search Bill</h2>${inp('no', 'Invoice number (e.g. VJ-2026-000001)')}<button class="p" id="f">Find</button><div id="msg"></div><div id="res"></div>`;
+    $('#no').onkeydown = e => { if (e.key === 'Enter') $('#f').click(); };
     $('#f').onclick = async () => { try { const s = await api('/invoices/' + encodeURIComponent(val('no').trim().toUpperCase())); msg('', true);
       $('#res').innerHTML = `<h3>${esc(s.invoiceNo)} ${s.status === 'CANCELLED' ? '(CANCELLED: ' + esc(s.cancelReason) + ')' : ''}</h3><p>${s.invoiceDate} · ${esc(s.paymentMode)}<br><b>${esc(s.customer.name)}</b>, ${esc(s.customer.address)}<br>${esc(s.customer.mobile)}</p>
       <table><tr><th>Item</th><th>Net wt</th><th>Rate/g</th><th>Making</th><th>Amount</th></tr>${s.bill.items.map(i => `<tr><td>${esc(i.name)}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.ratePaise)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
       <p>CGST ${inr(s.bill.cgst)} · SGST ${inr(s.bill.sgst)} · IGST ${inr(s.bill.igst)} · Rounding ${inr(s.bill.rounding)}</p><h3>Payable ${inr(s.bill.total)}</h3>
-      <a href="/api/invoices/${encodeURIComponent(s.invoiceNo)}/pdf" target="_blank">View / Print / Save PDF</a>`; } catch (e) { $('#res').innerHTML = ''; msg(e.message); } };
+      <button class="p" id="sView">View / Print PDF</button> <button class="s" id="sDl">Download PDF</button>`;
+      $('#sView').onclick = () => openPdf(s.invoiceNo, false);
+      $('#sDl').onclick = () => openPdf(s.invoiceNo, true); } catch (e) { $('#res').innerHTML = ''; msg(e.message); } };
   },
   async history() {
     $('#main').innerHTML = `<h2>Invoice History</h2><div class="row">${inp('q', 'Invoice / name / mobile')}${inp('from', 'From', 'date')}${inp('to', 'To', 'date')}<label>Mode<select id="mode"><option value="">All</option><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Cheque</option></select></label></div><button class="p" id="f">Filter</button><div id="list"></div>`;
@@ -118,4 +184,13 @@ const views = {
     $('#bk').onclick = async () => { try { const r = await api('/backup', 'POST'); msg('Backup created: ' + r.file, true); } catch (e) { msg(e.message); } };
   }
 };
+let deferredPrompt;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); deferredPrompt = e; $('#installApp').style.display = 'block';
+});
+$('#installApp').onclick = async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('#installApp').style.display = 'none';
+};
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 (async () => { const s = await api('/state'); if (!s.setup) showAuth('setup'); else if (s.authed) enter(); else showAuth('login'); })();

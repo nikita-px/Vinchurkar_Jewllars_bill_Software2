@@ -1,5 +1,6 @@
 'use strict';
 const PDFDocument = require('pdfkit');
+const { Writable } = require('stream');
 const { amountInWords } = require('./billing');
 const rs = p => 'Rs. ' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const gm = m => (m / 1000).toFixed(3) + ' g';
@@ -8,8 +9,9 @@ const GOLD = '#B8902F', INK = '#2B2B2B';
 // Renders from the saved immutable snapshot only; nothing is recalculated here.
 function renderInvoice(s, out) {
   const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: 'Invoice ' + s.invoiceNo } });
+  doc.on('error', err => { if (out && typeof out.destroy === 'function') out.destroy(err); });
   doc.pipe(out);
-  const sh = s.shop, W = 523, L = 36;
+  const sh = s.shop || {}, cust = s.customer || {}, W = 523, L = 36;
   const wmText = (sh.wm_text || 'VINCHURKAR JEWELLERS').toUpperCase();
   const wmSize = Math.min(Math.max(+sh.wm_size || 56, 20), 90), wmOp = Math.min(Math.max(+sh.wm_opacity || 0.12, 0.03), 0.3);
   const watermark = () => {
@@ -33,9 +35,9 @@ function renderInvoice(s, out) {
   doc.font('Helvetica').fontSize(9).fillColor(INK); T('Date: ' + s.invoiceDate, 330, y, { width: 200 }); T('Payment: ' + s.paymentMode, 330, y + 12, { width: 200 });
   y += 24;
   doc.font('Helvetica-Bold'); T('Customer', L, y); doc.font('Helvetica');
-  T(s.customer.name, L, y + 12); doc.text('Address: ' + s.customer.address, L, y + 24, { width: 270 });
-  const cy = doc.y; T('Mobile: ' + s.customer.mobile, L, cy); if (s.customer.gstin) T('GSTIN: ' + s.customer.gstin, L, cy + 12);
-  y = cy + (s.customer.gstin ? 30 : 20);
+  T(cust.name, L, y + 12); doc.text('Address: ' + (cust.address || ''), L, y + 24, { width: 270 });
+  const cy = doc.y; T('Mobile: ' + (cust.mobile || ''), L, cy); if (cust.gstin) T('GSTIN: ' + cust.gstin, L, cy + 12);
+  y = cy + (cust.gstin ? 30 : 20);
 
   const cols = [[22, '#'], [166, 'Description'], [62, 'Rate/g'], [56, 'Weight'], [62, 'Making'], [57, 'Other'], [98, 'Amount']];
   const head = yy => {
@@ -67,4 +69,17 @@ function renderInvoice(s, out) {
   if (sh.footer) doc.fillColor(GOLD).fontSize(8).text(sh.footer, L, y + 22, { width: W, align: 'center' });
   doc.end();
 }
-module.exports = { renderInvoice };
+
+function renderInvoiceBuffer(s) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const out = new Writable({
+      write(chunk, _enc, cb) { chunks.push(chunk); cb(); }
+    });
+    out.on('finish', () => resolve(Buffer.concat(chunks)));
+    out.on('error', reject);
+    try { renderInvoice(s, out); } catch (e) { reject(e); }
+  });
+}
+
+module.exports = { renderInvoice, renderInvoiceBuffer };
