@@ -157,17 +157,16 @@ api.post('/invoices', wrap(async (req, res) => {
     const bill = calcBill(items, { intraState: intraState !== false }), shop = await getSettings(), date = today();
     const inv = await tx(async q => {
       let cust = await q.get('SELECT * FROM customers WHERE mobile=? AND lower(name)=lower(?)', mobile, clean(c.name, 100));
-      if (!cust) { const r = await q.run('INSERT INTO customers(name,address,mobile,email,gstin,notes,created_at) VALUES(?,?,?,?,?,?,?)',
+      if (!cust) cust = await q.get('INSERT INTO customers(name,address,mobile,email,gstin,notes,created_at) VALUES(?,?,?,?,?,?,?) RETURNING *',
         clean(c.name, 100), clean(c.address, 300), mobile, clean(c.email, 254), clean(c.gstin, 15).toUpperCase(), clean(c.notes, 500), new Date().toISOString());
-        cust = await q.get('SELECT * FROM customers WHERE id=?', r.lastInsertRowid); }
       const year = +date.slice(0, 4), n = (await q.get('INSERT INTO invoice_counters VALUES(?,1) ON CONFLICT(year) DO UPDATE SET last=last+1 RETURNING last', year)).last;
       const invoiceNo = `${shop.inv_prefix || 'VJ'}-${year}-${String(n).padStart(6, '0')}`;
       const snapshot = { invoiceNo, invoiceDate: date, paymentMode, customer: { name: cust.name, address: cust.address, mobile: cust.mobile, email: cust.email, gstin: cust.gstin }, shop, bill };
-      const r = await q.run(`INSERT INTO invoices(invoice_no,invoice_date,created_at,customer_id,payment_mode,subtotal_paise,discount_paise,taxable_paise,tax_paise,round_paise,total_paise,snapshot)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, invoiceNo, date, new Date().toISOString(), cust.id, paymentMode, bill.subtotal, bill.discount, bill.taxable, bill.tax, bill.rounding, bill.total, JSON.stringify(snapshot));
+      const invId = (await q.get(`INSERT INTO invoices(invoice_no,invoice_date,created_at,customer_id,payment_mode,subtotal_paise,discount_paise,taxable_paise,tax_paise,round_paise,total_paise,snapshot)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, invoiceNo, date, new Date().toISOString(), cust.id, paymentMode, bill.subtotal, bill.discount, bill.taxable, bill.tax, bill.rounding, bill.total, JSON.stringify(snapshot))).id;
       const itemPh = '(?,?,?,?,?,?,?,?,?,?,?,?,?,?)';
       await q.run(`INSERT INTO invoice_items(invoice_id,name,category,gross_mg,stone_mg,net_mg,rate_paise,making_paise,stone_paise,other_paise,discount_paise,taxable_paise,tax_bps,final_paise) VALUES ${bill.items.map(() => itemPh).join(',')}`,
-        ...bill.items.flatMap(i => [r.lastInsertRowid, i.name, i.category, i.grossMg, i.stoneMg, i.netMg, i.ratePaise, i.makingPaise, i.stonePaise, i.otherPaise, i.discountPaise, i.taxablePaise, i.taxBps, i.finalPaise]));
+        ...bill.items.flatMap(i => [invId, i.name, i.category, i.grossMg, i.stoneMg, i.netMg, i.ratePaise, i.makingPaise, i.stonePaise, i.otherPaise, i.discountPaise, i.taxablePaise, i.taxBps, i.finalPaise]));
       await audit('INVOICE_CREATED', invoiceNo, q); return { invoiceNo, total: bill.total };
     });
     res.json(inv);

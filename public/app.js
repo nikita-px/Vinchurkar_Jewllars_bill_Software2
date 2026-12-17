@@ -167,7 +167,10 @@ const views = {
     $('#cn').oninput = async () => { const q = val('cn'); if (q.length < 2) return $('#sug').innerHTML = ''; const c = await api('/customers?q=' + encodeURIComponent(q));
       $('#sug').innerHTML = c.map((x, i) => `<a data-i="${i}">${esc(x.name)} (${esc(x.mobile)})</a>`).join(' | ');
       $('#sug').querySelectorAll('a').forEach(a => a.onclick = () => { const x = c[a.dataset.i]; $('#cn').value = x.name; $('#cm').value = x.mobile; $('#ca').value = x.address; $('#ce').value = x.email || ''; $('#cg').value = x.gstin || ''; $('#sug').innerHTML = ''; }); };
-    const cleanNum = (v, fb = '') => { const s = String(v ?? '').replace(/[,\s₹%g]/gi, ''); return s === '' ? fb : s; };
+    const cleanNum = (v, fb = '') => {
+      const s = String(v ?? '').trim().replace(/^(?:₹|rs\.?\s*)/i, '').replace(/\s*(?:grams?|gms?|g|%)$/i, '').replace(/[,\s]/g, '');
+      return s === '' ? fb : s;
+    };
     const optNum = new Set(['stoneWeight', 'making', 'stoneCharge', 'otherCharge', 'discount', 'taxPercent']);
     const items = () => [...document.querySelectorAll('#items .item')].map(d => {
       const o = Object.fromEntries([...d.querySelectorAll('[data-k]')].map(e => [e.dataset.k, (optNum.has(e.dataset.k) || e.dataset.k === 'grossWeight' || e.dataset.k === 'rate') ? cleanNum(e.value, optNum.has(e.dataset.k) ? '0' : '') : e.value]));
@@ -183,8 +186,8 @@ const views = {
       try {
         const b = await api('/calc', 'POST', payload()); msg('', true);
         $('#prev').innerHTML = renderBreakdown(b);
-        $('#prev').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      } catch (e) { msg(e.message); }
+        $('#prev').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch (e) { $('#prev').innerHTML = ''; msg(e.message); }
       finally { btn.disabled = false; btn.textContent = 'Calculate preview'; }
     };
     const commitInvoice = async () => {
@@ -196,19 +199,28 @@ const views = {
         $('#prev').innerHTML = `<div class="item"><h3>Invoice ${esc(r.invoiceNo)} Saved (${inr(r.total)})</h3>
           <button class="p" id="openPdf">Open / Print PDF</button>
           <button class="s" id="dlPdf" style="margin-left:8px">Download PDF</button>
+          <button class="s" id="toggleReceipt" style="margin-left:8px">Receipt View</button>
           <div id="pdfPreviewWrap" style="margin-top:12px"></div></div>`;
         $('#openPdf').onclick = () => openPdf(r.invoiceNo, false);
         $('#dlPdf').onclick = () => openPdf(r.invoiceNo, true);
-        try {
-          if (isMobile()) {
-            const snap = await api('/invoices/' + encodeURIComponent(r.invoiceNo));
-            $('#pdfPreviewWrap').innerHTML = renderInvoiceHtml(snap);
-          } else {
-            $('#pdfPreviewWrap').innerHTML = `<iframe src="/api/invoices/${encodeURIComponent(r.invoiceNo)}/pdf" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+        let snapCache = null, showingReceipt = isMobile();
+        const showWrap = async () => {
+          try {
+            if (showingReceipt) {
+              if (!snapCache) snapCache = await api('/invoices/' + encodeURIComponent(r.invoiceNo));
+              $('#pdfPreviewWrap').innerHTML = renderInvoiceHtml(snapCache);
+              $('#toggleReceipt').textContent = 'PDF Frame';
+            } else {
+              $('#pdfPreviewWrap').innerHTML = `<iframe src="/api/invoices/${encodeURIComponent(r.invoiceNo)}/pdf" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+              $('#toggleReceipt').textContent = 'Receipt View';
+            }
+          } catch (pdfErr) {
+            $('#pdfPreviewWrap').innerHTML = `<p class="err">Preview unavailable (${esc(pdfErr.message)}). Use Open or Download PDF above.</p>`;
           }
-        } catch (pdfErr) {
-          $('#pdfPreviewWrap').innerHTML = `<p class="err">Preview unavailable (${esc(pdfErr.message)}). Use Open or Download PDF above.</p>`;
-        }
+        };
+        $('#toggleReceipt').onclick = () => { showingReceipt = !showingReceipt; showWrap(); };
+        await showWrap();
+        $('#prev').scrollIntoView({ block: 'start', behavior: 'smooth' });
       } catch (e) { msg(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Generate PDF'; } }
     };
     $('#save').onclick = async () => {
@@ -221,11 +233,11 @@ const views = {
         }
         const b = await api('/calc', 'POST', p);
         msg('', true);
-        $('#prev').innerHTML = `${renderBreakdown(b)}<div class="warn" style="margin-top:10px"><b>Finalise this invoice for ${inr(b.total)}?</b> It cannot be edited afterwards.<br>
-          <button class="p" id="confirmSave">Confirm &amp; Generate PDF</button> <button class="s" id="cancelSave" style="margin-left:8px">Edit</button></div>`;
+        $('#prev').innerHTML = `<div id="confirmBox" class="warn" style="margin-top:10px;border:2px solid var(--gold);padding:12px"><b>Finalise this invoice for ${inr(b.total)}?</b> It cannot be edited afterwards.<br>
+          <button class="p" id="confirmSave">Confirm &amp; Generate PDF</button> <button class="s" id="cancelSave" style="margin-left:8px">Edit</button></div>${renderBreakdown(b)}`;
         $('#confirmSave').onclick = commitInvoice;
         $('#cancelSave').onclick = () => { $('#prev').innerHTML = renderBreakdown(b); };
-        $('#prev').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        $('#confirmBox').scrollIntoView({ block: 'center', behavior: 'smooth' });
       } catch (e) { msg(e.message + ' (check Gross weight, Gold rate, and GST %)'); }
       finally { btn.disabled = false; btn.textContent = 'Save & generate PDF'; }
     };
