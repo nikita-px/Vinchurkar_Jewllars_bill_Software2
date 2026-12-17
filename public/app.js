@@ -11,6 +11,34 @@ async function api(p, m = 'GET', b) {
 const inp = (id, label, type = 'text', extra = '') => `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
 const val = id => $('#' + id).value;
 const msg = (t, ok) => { const m = $('#msg'); m.className = ok ? 'ok' : 'err'; m.style.fontWeight = '600'; m.textContent = t; if (t) m.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+function renderInvoiceHtml(s) {
+  const sh = s.shop || {}, c = s.customer || {}, b = s.bill || { items: [] };
+  const rows = b.items.map((it, n) => `<tr><td>${n + 1}</td><td><b>${esc(it.name)}</b>${it.category ? ' (' + esc(it.category) + ')' : ''}${it.description ? '<br><small>' + esc(it.description) + '</small>' : ''}<br><small>Tax ${(it.taxBps / 100).toFixed(2)}%</small></td><td>${inr(it.ratePaise)}</td><td>${(it.netMg / 1000).toFixed(3)} g</td><td>${inr(it.makingPaise)}</td><td>${inr((it.stonePaise || 0) + (it.otherPaise || 0))}</td><td>${inr(it.finalPaise - it.taxPaise)}</td></tr>`).join('');
+  return `<div class="inv-paper"><div class="inv-hdr"><h2>${esc(sh.shop_name || 'Vinchurkar Jewellers')}</h2>` +
+    (sh.est_year ? `<div><small>Est. ${esc(sh.est_year)}</small></div>` : '') +
+    (sh.address ? `<div><small>${esc(sh.address)}</small></div>` : '') +
+    ([sh.phone && 'Phone: ' + sh.phone, sh.email].filter(Boolean).length ? `<div><small>${esc([sh.phone && 'Phone: ' + sh.phone, sh.email].filter(Boolean).join(' | '))}</small></div>` : '') +
+    (sh.gstin ? `<div><small>GSTIN: ${esc(sh.gstin)}</small></div>` : '') +
+    `</div><h3 style="text-align:center;color:var(--ink);margin:6px 0">RETAIL INVOICE ${s.status === 'CANCELLED' ? '(CANCELLED)' : ''}</h3>` +
+    `<div class="inv-meta"><div><b style="color:var(--gold)">Invoice No: ${esc(s.invoiceNo)}</b><br><b>Customer:</b> ${esc(c.name)}<br>${esc(c.address)}<br>Mobile: ${esc(c.mobile)}${c.gstin ? '<br>GSTIN: ' + esc(c.gstin) : ''}</div>` +
+    `<div style="text-align:right">Date: ${esc(s.invoiceDate)}<br>Payment: ${esc(s.paymentMode)}</div></div>` +
+    `<table><tr><th>#</th><th>Description</th><th>Rate/g</th><th>Weight</th><th>Making</th><th>Other</th><th>Amount</th></tr>${rows}</table>` +
+    `<div class="inv-tot"><div><span>Subtotal</span><span>${inr(b.subtotal)}</span></div>` +
+    (b.discount ? `<div><span>Discount</span><span>- ${inr(b.discount)}</span></div>` : '') +
+    `<div><span>Taxable amount</span><span>${inr(b.taxable)}</span></div>` +
+    (b.cgst ? `<div><span>CGST</span><span>${inr(b.cgst)}</span></div>` : '') +
+    (b.sgst ? `<div><span>SGST</span><span>${inr(b.sgst)}</span></div>` : '') +
+    (b.igst ? `<div><span>IGST</span><span>${inr(b.igst)}</span></div>` : '') +
+    `<div><span>Grand total</span><span>${inr(b.taxable + b.tax)}</span></div>` +
+    `<div><span>Rounding</span><span>${b.rounding < 0 ? '- ' : ''}${inr(Math.abs(b.rounding))}</span></div>` +
+    `<div class="grand"><span>AMOUNT PAYABLE</span><span>${inr(b.total)}</span></div></div>` +
+    (s.amountInWords ? `<p style="font-size:12px;font-style:italic;margin-top:10px">Amount in words: ${esc(s.amountInWords)}</p>` : '') +
+    (sh.terms ? `<p style="font-size:11px;margin-top:10px"><b>Terms &amp; Conditions</b><br>${esc(sh.terms).replace(/\n/g, '<br>')}</p>` : '') +
+    `<div class="inv-sign"><div>Customer Signature</div><div>Authorized Signature</div></div>` +
+    (sh.footer ? `<p style="text-align:center;color:var(--gold);font-size:11px;margin-top:14px">${esc(sh.footer)}</p>` : '') +
+    `</div>`;
+}
 async function fetchPdfUrl(no) {
   const r = await fetch(`/api/invoices/${encodeURIComponent(no)}/pdf`, { headers: { 'X-VJ': '1' } });
   if (r.status === 401) { let d = {}; try { d = await r.json(); } catch {} showAuth('login', d.error); throw new Error(d.error || 'Please sign in'); }
@@ -24,20 +52,37 @@ let activePdfUrl = null;
 function closePdfModal() {
   $('#pdfModal').style.display = 'none';
   $('#pdfFrame').src = 'about:blank';
+  $('#pdfSheet').innerHTML = '';
   if (activePdfUrl) { URL.revokeObjectURL(activePdfUrl); activePdfUrl = null; }
 }
 $('#mClose').onclick = closePdfModal;
 $('#pdfModal').onclick = e => { if (e.target.id === 'pdfModal') closePdfModal(); };
 async function openPdf(no, download = false) {
   try {
-    const url = await fetchPdfUrl(no);
-    if (download) { downloadBlobUrl(url, no); setTimeout(() => URL.revokeObjectURL(url), 5000); return; }
-    closePdfModal(); activePdfUrl = url;
+    if (download) {
+      const url = await fetchPdfUrl(no);
+      downloadBlobUrl(url, no); setTimeout(() => URL.revokeObjectURL(url), 5000); return;
+    }
+    const snap = await api('/invoices/' + encodeURIComponent(no));
+    closePdfModal();
     $('#pdfTitle').textContent = `Invoice ${no}`;
-    $('#pdfFrame').src = url;
-    $('#mDl').href = url; $('#mDl').download = `${no}.pdf`;
+    $('#pdfSheet').innerHTML = renderInvoiceHtml(snap);
     $('#mTab').href = `/api/invoices/${encodeURIComponent(no)}/pdf`;
-    $('#mPrint').onclick = () => { try { $('#pdfFrame').contentWindow.focus(); $('#pdfFrame').contentWindow.print(); } catch { window.open(url, '_blank'); } };
+    if (isMobile()) {
+      $('#pdfFrame').style.display = 'none';
+      $('#pdfSheet').style.display = 'block';
+      $('#mDl').href = `/api/invoices/${encodeURIComponent(no)}/pdf?download=1`;
+      $('#mDl').download = `${no}.pdf`;
+      $('#mPrint').onclick = () => window.print();
+    } else {
+      const url = await fetchPdfUrl(no);
+      activePdfUrl = url;
+      $('#pdfSheet').style.display = 'none';
+      $('#pdfFrame').style.display = 'block';
+      $('#pdfFrame').src = url;
+      $('#mDl').href = url; $('#mDl').download = `${no}.pdf`;
+      $('#mPrint').onclick = () => { try { $('#pdfFrame').contentWindow.focus(); $('#pdfFrame').contentWindow.print(); } catch { window.print(); } };
+    }
     $('#pdfModal').style.display = 'flex';
   } catch (e) { alert(e.message); }
 }
@@ -140,8 +185,13 @@ const views = {
         $('#openPdf').onclick = () => openPdf(r.invoiceNo, false);
         $('#dlPdf').onclick = () => openPdf(r.invoiceNo, true);
         try {
-          const url = await fetchPdfUrl(r.invoiceNo);
-          $('#pdfPreviewWrap').innerHTML = `<iframe src="${url}" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+          if (isMobile()) {
+            const snap = await api('/invoices/' + encodeURIComponent(r.invoiceNo));
+            $('#pdfPreviewWrap').innerHTML = renderInvoiceHtml(snap);
+          } else {
+            const url = await fetchPdfUrl(r.invoiceNo);
+            $('#pdfPreviewWrap').innerHTML = `<iframe src="${url}" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+          }
         } catch (pdfErr) {
           $('#pdfPreviewWrap').innerHTML = `<p class="err">Preview unavailable (${esc(pdfErr.message)}). Use Open or Download PDF above.</p>`;
         }

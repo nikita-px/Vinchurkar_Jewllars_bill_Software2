@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express'), crypto = require('crypto'), path = require('path'), nodemailer = require('nodemailer');
 const { db, tx, audit, secret, dir, getSettings, ready, isRemote } = require('./src/db');
-const { calcBill } = require('./src/billing');
+const { calcBill, amountInWords } = require('./src/billing');
 const { renderInvoiceBuffer } = require('./src/pdf');
 
 const app = express();
@@ -177,7 +177,8 @@ api.get('/invoices', wrap(async (req, res) => {
 }));
 const byNo = no => db.get('SELECT * FROM invoices WHERE invoice_no=?', no);
 api.get('/invoices/:no', wrap(async (req, res) => { const i = await byNo(req.params.no); if (!i) return fail(res, 404, 'Invoice not found');
-  res.json({ ...JSON.parse(i.snapshot), status: i.status, cancelReason: i.cancel_reason }); }));
+  const snap = JSON.parse(i.snapshot);
+  res.json({ ...snap, status: i.status, cancelReason: i.cancel_reason, amountInWords: amountInWords(snap.bill.total) }); }));
 api.get('/invoices/:no/pdf', wrap(async (req, res) => {
   const i = await byNo(req.params.no);
   if (!i) return fail(res, 404, 'Invoice not found');
