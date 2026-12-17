@@ -6,7 +6,7 @@ async function api(p, m = 'GET', b) {
   const r = await fetch('/api' + p, { method: m, headers: { 'Content-Type': 'application/json', 'X-VJ': '1' }, body: b ? JSON.stringify(b) : undefined });
   let d = {}; try { d = await r.json(); } catch {}
   if (r.status === 401 && !['/login'].includes(p)) showAuth('login', d.error);
-  if (!r.ok) throw new Error(d.error || 'Request failed'); return d;
+  if (!r.ok) throw new Error(d.error || `Server returned ${r.status}`); return d;
 }
 const inp = (id, label, type = 'text', extra = '') => `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
 const val = id => $('#' + id).value;
@@ -149,14 +149,14 @@ const views = {
   },
   async bill() {
     const st = await api('/settings'); const cats = ['Gold bangles', 'Gold chain', 'Gold ring', 'Gold necklace', 'Gold earrings', 'Gold coin', 'Silver jewellery', 'Other jewellery'];
-    const itemHtml = () => `<div class="item"><div class="row">${inp('', 'Item name', 'text', 'data-k="name"')}<label>Category<select data-k="category">${cats.map(c => `<option>${c}</option>`).join('')}</select></label>
-      ${inp('', 'Gross weight (g)', 'text', 'data-k="grossWeight"')}${inp('', 'Stone weight (g)', 'text', 'data-k="stoneWeight" value="0"')}${inp('', 'Gold rate / g (₹)', 'text', 'data-k="rate"')}
+    const itemHtml = () => `<div class="item"><div class="row">${inp('', 'Item name', 'text', 'data-k="name" placeholder="e.g. Gold Ring"')}<label>Category<select data-k="category">${cats.map(c => `<option>${c}</option>`).join('')}</select></label>
+      ${inp('', 'Gross weight (g)', 'text', 'data-k="grossWeight" inputmode="decimal" placeholder="e.g. 10.5"')}${inp('', 'Stone weight (g)', 'text', 'data-k="stoneWeight" inputmode="decimal" value="0"')}${inp('', 'Gold rate / g (₹)', 'text', 'data-k="rate" inputmode="decimal" placeholder="e.g. 7500"')}
       <label>Making type<select data-k="makingType"><option value="FIXED">Fixed ₹</option><option value="PERCENT">% of gold value</option><option value="PER_GRAM">₹ per gram</option></select></label>
-      ${inp('', 'Making value', 'text', 'data-k="making" value="0"')}${inp('', 'Stone charge ₹', 'text', 'data-k="stoneCharge" value="0"')}${inp('', 'Other charge ₹', 'text', 'data-k="otherCharge" value="0"')}
-      ${inp('', 'Discount ₹', 'text', 'data-k="discount" value="0"')}${inp('', 'GST % (confirm with your CA)', 'text', `data-k="taxPercent" value="${esc(st.default_gst_pct)}"`)}${inp('', 'Description (optional)', 'text', 'data-k="description"')}</div>
+      ${inp('', 'Making value', 'text', 'data-k="making" inputmode="decimal" value="0"')}${inp('', 'Stone charge ₹', 'text', 'data-k="stoneCharge" inputmode="decimal" value="0"')}${inp('', 'Other charge ₹', 'text', 'data-k="otherCharge" inputmode="decimal" value="0"')}
+      ${inp('', 'Discount ₹', 'text', 'data-k="discount" inputmode="decimal" value="0"')}${inp('', 'GST % (confirm with your CA)', 'text', `data-k="taxPercent" inputmode="decimal" placeholder="e.g. 3" value="${esc(st.default_gst_pct ?? '')}"`)}${inp('', 'Description (optional)', 'text', 'data-k="description"')}</div>
       <button class="s" onclick="this.parentElement.remove()">Remove</button></div>`;
-    $('#main').innerHTML = `<h2>New Bill</h2>${st.default_gst_pct === '' ? '<p class="warn">Set the default GST % in Settings (verify current rates with your accountant). The tax field below must be filled for each item.</p>' : ''}
-      <div class="row">${inp('cn', 'Customer name')}${inp('cm', 'Mobile (10 digits)')}${inp('ce', 'Email (optional)', 'email')}${inp('cg', 'Customer GSTIN (optional)')}</div>${inp('ca', 'Address')}
+    $('#main').innerHTML = `<h2>New Bill</h2>${!st.default_gst_pct ? '<p class="warn">Set the default GST % in Settings (verify current rates with your accountant). The GST % field below must be filled for each item.</p>' : ''}
+      <div class="row">${inp('cn', 'Customer name')}${inp('cm', 'Mobile (10 digits)', 'tel', 'inputmode="tel"')}${inp('ce', 'Email (optional)', 'email')}${inp('cg', 'Customer GSTIN (optional)')}</div>${inp('ca', 'Address')}
       <div id="sug"></div><h3>Items</h3><div id="items">${itemHtml()}</div><button class="s" id="add">+ Add item</button>
       <div class="row"><label>Payment mode<select id="pm"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Cheque</option></select></label>
       <label>Tax type<select id="intra"><option value="1">Same state (CGST+SGST)</option><option value="0">Other state (IGST)</option></select></label></div>
@@ -165,16 +165,25 @@ const views = {
     $('#cn').oninput = async () => { const q = val('cn'); if (q.length < 2) return $('#sug').innerHTML = ''; const c = await api('/customers?q=' + encodeURIComponent(q));
       $('#sug').innerHTML = c.map((x, i) => `<a data-i="${i}">${esc(x.name)} (${esc(x.mobile)})</a>`).join(' | ');
       $('#sug').querySelectorAll('a').forEach(a => a.onclick = () => { const x = c[a.dataset.i]; $('#cn').value = x.name; $('#cm').value = x.mobile; $('#ca').value = x.address; $('#ce').value = x.email || ''; $('#cg').value = x.gstin || ''; $('#sug').innerHTML = ''; }); };
-    const items = () => [...document.querySelectorAll('#items .item')].map(d => Object.fromEntries([...d.querySelectorAll('[data-k]')].map(e => [e.dataset.k, e.value])));
+    const cleanNum = (v, fb = '') => { const s = String(v ?? '').replace(/[,\s₹%g]/gi, ''); return s === '' ? fb : s; };
+    const optNum = new Set(['stoneWeight', 'making', 'stoneCharge', 'otherCharge', 'discount']);
+    const items = () => [...document.querySelectorAll('#items .item')].map(d => Object.fromEntries([...d.querySelectorAll('[data-k]')].map(e => [e.dataset.k, (optNum.has(e.dataset.k) || e.dataset.k === 'grossWeight' || e.dataset.k === 'rate' || e.dataset.k === 'taxPercent') ? cleanNum(e.value, optNum.has(e.dataset.k) ? '0' : '') : e.value])));
     const payload = () => ({ customer: { name: val('cn'), mobile: val('cm'), email: val('ce'), gstin: val('cg'), address: val('ca') }, items: items(), paymentMode: val('pm'), intraState: val('intra') === '1' });
-    $('#calc').onclick = async () => { try { const b = await api('/calc', 'POST', payload()); msg('', true);
-      $('#prev').innerHTML = `<h3>Breakdown</h3><table><tr><th>Item</th><th>Net wt</th><th>Gold value</th><th>Making</th><th>Taxable</th><th>Tax</th><th>Amount</th></tr>${b.items.map(i => `<tr><td>${esc(i.name)}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.goldValue)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.taxablePaise)}</td><td>${inr(i.taxPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
-      <p>Subtotal ${inr(b.subtotal)} · Discount ${inr(b.discount)} · Taxable ${inr(b.taxable)} · CGST ${inr(b.cgst)} · SGST ${inr(b.sgst)} · IGST ${inr(b.igst)} · Rounding ${inr(b.rounding)}</p><h2>Payable ${inr(b.total)}</h2>`; } catch (e) { msg(e.message); } };
-    $('#save').onclick = async () => {
-      const btn = $('#save'); if (btn.disabled) return;
-      try { await api('/calc', 'POST', payload()); } catch (e) { return msg(e.message + ' (check Gold rate and GST % on every item)'); }
-      if (!confirm('Finalise this invoice? It cannot be edited afterwards.')) return;
-      btn.disabled = true; btn.textContent = 'Saving...';
+    const renderBreakdown = b => `<h3>Breakdown</h3><table><tr><th>Item</th><th>Net wt</th><th>Gold value</th><th>Making</th><th>Taxable</th><th>Tax</th><th>Amount</th></tr>${b.items.map(i => `<tr><td>${esc(i.name || 'Item')}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.goldValue)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.taxablePaise)}</td><td>${inr(i.taxPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
+      <p>Subtotal ${inr(b.subtotal)} · Discount ${inr(b.discount)} · Taxable ${inr(b.taxable)} · CGST ${inr(b.cgst)} · SGST ${inr(b.sgst)} · IGST ${inr(b.igst)} · Rounding ${inr(b.rounding)}</p><h2>Payable ${inr(b.total)}</h2>`;
+    $('#calc').onclick = async () => {
+      const btn = $('#calc'); if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = 'Calculating...';
+      try {
+        const b = await api('/calc', 'POST', payload()); msg('', true);
+        $('#prev').innerHTML = renderBreakdown(b);
+        $('#prev').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (e) { msg(e.message); }
+      finally { btn.disabled = false; btn.textContent = 'Calculate preview'; }
+    };
+    const commitInvoice = async () => {
+      const btn = $('#confirmSave') || $('#save');
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
       try {
         const r = await api('/invoices', 'POST', payload());
         msg(`Saved ${r.invoiceNo} — ${inr(r.total)}.`, true);
@@ -195,7 +204,24 @@ const views = {
         } catch (pdfErr) {
           $('#pdfPreviewWrap').innerHTML = `<p class="err">Preview unavailable (${esc(pdfErr.message)}). Use Open or Download PDF above.</p>`;
         }
-      } catch (e) { msg(e.message); }
+      } catch (e) { msg(e.message); if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Generate PDF'; } }
+    };
+    $('#save').onclick = async () => {
+      const btn = $('#save'); if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = 'Checking...';
+      try {
+        const p = payload();
+        if (!p.customer.name.trim() || !p.customer.address.trim() || !p.customer.mobile.trim()) {
+          return msg('Enter customer name, 10-digit mobile number, and address first.');
+        }
+        const b = await api('/calc', 'POST', p);
+        msg('', true);
+        $('#prev').innerHTML = `${renderBreakdown(b)}<div class="warn" style="margin-top:10px"><b>Finalise this invoice for ${inr(b.total)}?</b> It cannot be edited afterwards.<br>
+          <button class="p" id="confirmSave">Confirm &amp; Generate PDF</button> <button class="s" id="cancelSave" style="margin-left:8px">Edit</button></div>`;
+        $('#confirmSave').onclick = commitInvoice;
+        $('#cancelSave').onclick = () => { $('#prev').innerHTML = renderBreakdown(b); };
+        $('#prev').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (e) { msg(e.message + ' (check Gross weight, Gold rate, and GST %)'); }
       finally { btn.disabled = false; btn.textContent = 'Save & generate PDF'; }
     };
   },
