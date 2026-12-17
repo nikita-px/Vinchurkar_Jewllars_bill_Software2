@@ -62,16 +62,21 @@ app.post('/api/setup', wrap(async (req, res) => {
   if (!clean(name, 100) || !emailOk(email) || !/^[A-Za-z0-9_.-]{3,32}$/.test(username || '')) return fail(res, 400, 'Check name, email and username');
   if (password !== confirm) return fail(res, 400, 'Passwords do not match');
   if (!strongPw(password)) return fail(res, 400, PW_MSG);
+  const pwHash = hashPw(password);
   try {
     await tx(async q => { // owner.id CHECK(id=1) + PRIMARY KEY makes a second owner impossible at the DB level
       if (await q.get('SELECT 1 FROM owner')) throw new Error('EXISTS');
-      await q.run('INSERT INTO owner VALUES(1,?,?,?,?,?)', clean(name, 100), email.toLowerCase(), username.toLowerCase(), hashPw(password), new Date().toISOString());
+      await q.run('INSERT INTO owner VALUES(1,?,?,?,?,?)', clean(name, 100), email.toLowerCase(), username.toLowerCase(), pwHash, new Date().toISOString());
       const d = { shop_name: 'Vinchurkar Jewellers', inv_prefix: 'VJ', wm_text: 'VINCHURKAR JEWELLERS', wm_opacity: '0.12', wm_size: '56',
         default_gst_pct: '', terms: '1. Goods once sold will not be taken back.\n2. Subject to local jurisdiction.' };
-      for (const [k, v] of Object.entries(d)) await q.run('INSERT INTO settings VALUES(?,?)', k, v);
+      const entries = Object.entries(d);
+      await q.run(`INSERT INTO settings VALUES ${entries.map(() => '(?,?)').join(',')}`, ...entries.flat());
       await audit('OWNER_CREATED', '', q);
     });
-  } catch (e) { return fail(res, 403, e.message === 'EXISTS' ? 'Setup already completed' : 'Could not complete setup'); }
+  } catch (e) {
+    console.error('setup error:', e.message);
+    return fail(res, 403, e.message === 'EXISTS' ? 'Setup already completed' : 'Could not complete setup');
+  }
   await startSession(res, req); res.json({ ok: true });
 }));
 app.post('/api/login', wrap(async (req, res) => {
@@ -116,7 +121,8 @@ app.post('/api/reset', wrap(async (req, res) => {
   await db.run('UPDATE otp SET attempts=attempts+1 WHERE id=?', r.id);
   const a = Buffer.from(hm(String(otp || ''))), b = Buffer.from(r.code_hmac);
   if (!crypto.timingSafeEqual(a, b)) return bad();
-  await tx(async q => { await q.run('UPDATE otp SET used=1 WHERE id=?', r.id); await q.run('UPDATE owner SET pass_hash=? WHERE id=1', hashPw(password));
+  const pwHash = hashPw(password);
+  await tx(async q => { await q.run('UPDATE otp SET used=1 WHERE id=?', r.id); await q.run('UPDATE owner SET pass_hash=? WHERE id=1', pwHash);
     await q.run('DELETE FROM sessions'); await q.run('DELETE FROM login_attempts'); await audit('PASSWORD_RESET', '', q); });
   res.json({ ok: true });
 }));
@@ -159,8 +165,9 @@ api.post('/invoices', wrap(async (req, res) => {
       const snapshot = { invoiceNo, invoiceDate: date, paymentMode, customer: { name: cust.name, address: cust.address, mobile: cust.mobile, email: cust.email, gstin: cust.gstin }, shop, bill };
       const r = await q.run(`INSERT INTO invoices(invoice_no,invoice_date,created_at,customer_id,payment_mode,subtotal_paise,discount_paise,taxable_paise,tax_paise,round_paise,total_paise,snapshot)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, invoiceNo, date, new Date().toISOString(), cust.id, paymentMode, bill.subtotal, bill.discount, bill.taxable, bill.tax, bill.rounding, bill.total, JSON.stringify(snapshot));
-      for (const i of bill.items) await q.run('INSERT INTO invoice_items(invoice_id,name,category,gross_mg,stone_mg,net_mg,rate_paise,making_paise,stone_paise,other_paise,discount_paise,taxable_paise,tax_bps,final_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        r.lastInsertRowid, i.name, i.category, i.grossMg, i.stoneMg, i.netMg, i.ratePaise, i.makingPaise, i.stonePaise, i.otherPaise, i.discountPaise, i.taxablePaise, i.taxBps, i.finalPaise);
+      const itemPh = '(?,?,?,?,?,?,?,?,?,?,?,?,?,?)';
+      await q.run(`INSERT INTO invoice_items(invoice_id,name,category,gross_mg,stone_mg,net_mg,rate_paise,making_paise,stone_paise,other_paise,discount_paise,taxable_paise,tax_bps,final_paise) VALUES ${bill.items.map(() => itemPh).join(',')}`,
+        ...bill.items.flatMap(i => [r.lastInsertRowid, i.name, i.category, i.grossMg, i.stoneMg, i.netMg, i.ratePaise, i.makingPaise, i.stonePaise, i.otherPaise, i.discountPaise, i.taxablePaise, i.taxBps, i.finalPaise]));
       await audit('INVOICE_CREATED', invoiceNo, q); return { invoiceNo, total: bill.total };
     });
     res.json(inv);

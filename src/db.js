@@ -73,7 +73,7 @@ if (isRemote) {
       headers: { 'Content-Type': 'application/json', ...(tursoToken ? { Authorization: `Bearer ${tursoToken}` } : {}) },
       body: JSON.stringify({ baton, requests })
     });
-    if (!r.ok) throw new Error(`Turso HTTP ${r.status}`);
+    if (!r.ok) { const txt = await r.text().catch(() => ''); throw new Error(`Turso HTTP ${r.status}${txt ? ': ' + txt.slice(0, 200) : ''}`); }
     const data = await r.json();
     const results = (data.results || []).slice(0, stmts.length).map(item => {
       if (item.type === 'error') throw new Error(item.error?.message || 'Database error');
@@ -89,14 +89,28 @@ if (isRemote) {
   });
   db = makeClient(baseEndpoint, null, true);
   tx = async fn => {
-    const open = await pipeline(baseEndpoint, null, ['PRAGMA foreign_keys=ON', 'BEGIN IMMEDIATE'], false);
-    const q = makeClient(open.baseUrl, open.baton, false);
+    let endpoint = baseEndpoint;
+    const open = await pipeline(endpoint, null, ['PRAGMA foreign_keys=ON', 'BEGIN IMMEDIATE'], false);
+    let baton = open.baton;
+    if (open.baseUrl) endpoint = open.baseUrl;
+    const runTx = async stmts => {
+      const res = await pipeline(endpoint, baton, stmts, false);
+      if (res.baton) baton = res.baton;
+      if (res.baseUrl) endpoint = res.baseUrl;
+      return res;
+    };
+    const q = {
+      async get(sql, ...args) { return (await runTx([{ sql, args }])).results[0].rows[0]; },
+      async all(sql, ...args) { return (await runTx([{ sql, args }])).results[0].rows; },
+      async run(sql, ...args) { const r = (await runTx([{ sql, args }])).results[0]; return { lastInsertRowid: r.lastInsertRowid, changes: r.changes }; },
+      async exec(sql) { await runTx([sql]); }
+    };
     try {
       const r = await fn(q);
-      await pipeline(open.baseUrl, open.baton, ['COMMIT'], true);
+      await pipeline(endpoint, baton, ['COMMIT'], true);
       return r;
     } catch (e) {
-      await pipeline(open.baseUrl, open.baton, ['ROLLBACK'], true).catch(() => {});
+      if (baton) await pipeline(endpoint, baton, ['ROLLBACK'], true).catch(() => {});
       throw e;
     }
   };
