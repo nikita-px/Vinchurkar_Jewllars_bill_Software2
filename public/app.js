@@ -144,8 +144,8 @@ const views = {
     const s = await api('/reports/summary'), to = new Date().toLocaleDateString('en-CA'), from = new Date(Date.now() - 29 * 864e5).toLocaleDateString('en-CA');
     const r = await api(`/reports/range?from=${from}&to=${to}`), diff = s.month.t - s.prevMonth.t;
     $('#main').innerHTML = `<h2>Dashboard</h2><div class="cards"><div class="card">Today's sales<b>${inr(s.today.t)}</b>${s.today.n} bills</div><div class="card">This month<b>${inr(s.month.t)}</b>${s.month.n} invoices · vs last month ${diff >= 0 ? '+' : '-'}${inr(Math.abs(diff))}</div>
-    <div class="card">Total invoices<b>${s.all}</b></div></div><button class="p" onclick="go('bill')">+ New Bill</button>
-    <h3>Last 30 days</h3>${bars(r.days.map(d => ({ label: d.d, value: d.t })))}<h3>Recent invoices</h3>${invTable(s.recent)}`; bindCancel(() => go('dash'));
+    <div class="card">Total invoices<b>${s.all}</b></div></div><button class="p" id="dashNewBill">+ New Bill</button>
+    <h3>Last 30 days</h3>${bars(r.days.map(d => ({ label: d.d, value: d.t })))}<h3>Recent invoices</h3>${invTable(s.recent)}`; $('#dashNewBill').onclick = () => go('bill'); bindCancel(() => go('dash'));
   },
   async bill() {
     const st = await api('/settings'); const cats = ['Gold bangles', 'Gold chain', 'Gold ring', 'Gold necklace', 'Gold earrings', 'Gold coin', 'Silver jewellery', 'Other jewellery'];
@@ -154,7 +154,7 @@ const views = {
       <label>Making type<select data-k="makingType"><option value="FIXED">Fixed ₹</option><option value="PERCENT">% of gold value</option><option value="PER_GRAM">₹ per gram</option></select></label>
       ${inp('', 'Making value', 'text', 'data-k="making" inputmode="decimal" value="0"')}${inp('', 'Stone charge ₹', 'text', 'data-k="stoneCharge" inputmode="decimal" value="0"')}${inp('', 'Other charge ₹', 'text', 'data-k="otherCharge" inputmode="decimal" value="0"')}
       ${inp('', 'Discount ₹', 'text', 'data-k="discount" inputmode="decimal" value="0"')}${inp('', 'GST % (confirm with your CA)', 'text', `data-k="taxPercent" inputmode="decimal" placeholder="e.g. 3" value="${esc(st.default_gst_pct ?? '')}"`)}${inp('', 'Description (optional)', 'text', 'data-k="description"')}</div>
-      <button class="s" onclick="this.parentElement.remove()">Remove</button></div>`;
+      <button class="s rm" type="button">Remove</button></div>`;
     $('#main').innerHTML = `<h2>New Bill</h2>${!st.default_gst_pct ? '<p class="warn">Set the default GST % in Settings (verify current rates with your accountant). The GST % field below must be filled for each item.</p>' : ''}
       <div class="row">${inp('cn', 'Customer name')}${inp('cm', 'Mobile (10 digits)', 'tel', 'inputmode="tel"')}${inp('ce', 'Email (optional)', 'email')}${inp('cg', 'Customer GSTIN (optional)')}</div>${inp('ca', 'Address')}
       <div id="sug"></div><h3>Items</h3><div id="items">${itemHtml()}</div><button class="s" id="add">+ Add item</button>
@@ -162,6 +162,7 @@ const views = {
       <label>Tax type<select id="intra"><option value="1">Same state (CGST+SGST)</option><option value="0">Other state (IGST)</option></select></label></div>
       <button class="p" id="calc">Calculate preview</button> <button class="p" id="save">Save &amp; generate PDF</button><div id="msg"></div><div id="prev"></div>`;
     $('#add').onclick = () => $('#items').insertAdjacentHTML('beforeend', itemHtml());
+    $('#items').onclick = e => { if (e.target.classList.contains('rm')) e.target.closest('.item').remove(); };
     $('#cn').oninput = async () => { const q = val('cn'); if (q.length < 2) return $('#sug').innerHTML = ''; const c = await api('/customers?q=' + encodeURIComponent(q));
       $('#sug').innerHTML = c.map((x, i) => `<a data-i="${i}">${esc(x.name)} (${esc(x.mobile)})</a>`).join(' | ');
       $('#sug').querySelectorAll('a').forEach(a => a.onclick = () => { const x = c[a.dataset.i]; $('#cn').value = x.name; $('#cm').value = x.mobile; $('#ca').value = x.address; $('#ce').value = x.email || ''; $('#cg').value = x.gstin || ''; $('#sug').innerHTML = ''; }); };
