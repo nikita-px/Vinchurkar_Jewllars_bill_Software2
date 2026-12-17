@@ -36,7 +36,7 @@ async function openPdf(no, download = false) {
     $('#pdfTitle').textContent = `Invoice ${no}`;
     $('#pdfFrame').src = url;
     $('#mDl').href = url; $('#mDl').download = `${no}.pdf`;
-    $('#mTab').onclick = () => window.open(url, '_blank');
+    $('#mTab').href = `/api/invoices/${encodeURIComponent(no)}/pdf`;
     $('#mPrint').onclick = () => { try { $('#pdfFrame').contentWindow.focus(); $('#pdfFrame').contentWindow.print(); } catch { window.open(url, '_blank'); } };
     $('#pdfModal').style.display = 'flex';
   } catch (e) { alert(e.message); }
@@ -72,7 +72,7 @@ function bump(keepServerAlive) {
     fetch('/api/ping', { method: 'POST', headers: { 'X-VJ': '1' } }).catch(() => {});
   }
 }
-['click', 'keydown'].forEach(e => document.addEventListener(e, () => { if ($('#app').style.display === 'block') bump(true); }, { passive: true }));
+['click', 'keydown', 'touchstart'].forEach(e => document.addEventListener(e, () => { if ($('#app').style.display === 'block') bump(true); }, { passive: true }));
 document.addEventListener('mousemove', () => { if ($('#app').style.display === 'block') bump(false); }, { passive: true });
 function enter() { $('#auth').style.display = 'none'; $('#app').style.display = 'block'; lastPing = Date.now(); bump(false); go('dash'); }
 $('#lock').onclick = () => api('/logout', 'POST').then(() => showAuth('login'));
@@ -173,7 +173,9 @@ const views = {
       <table><tr><th>Date</th><th>Invoices</th><th>Sales</th></tr>${last.days.map(d => `<tr><td>${d.d}</td><td>${d.n}</td><td>${inr(d.t)}</td></tr>`).join('')}</table><h3>By payment mode</h3>${bars(last.byMode.map(m => ({ label: '0000-' + m.mode, value: m.t })))}
       <table><tr><th>Mode</th><th>Invoices</th><th>Sales</th></tr>${last.byMode.map(m => `<tr><td>${esc(m.mode)}</td><td>${m.n}</td><td>${inr(m.t)}</td></tr>`).join('')}</table>`; } catch (e) { msg(e.message); } };
     $('#csv').onclick = () => { if (!last) return; const csv = 'date,invoices,sales_inr\n' + last.days.map(d => `${d.d},${d.n},${(d.t / 100).toFixed(2)}`).join('\n');
-      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'sales.csv'; a.click(); };
+      const u = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const a = document.createElement('a'); a.href = u; a.download = 'sales.csv'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 5000); };
   },
   async settings() {
     const s = await api('/settings'), F = [['shop_name', 'Shop name'], ['address', 'Address'], ['phone', 'Phone'], ['email', 'Shop email'], ['gstin', 'GSTIN (if applicable)'], ['est_year', 'Establishment year'], ['footer', 'Invoice footer'],

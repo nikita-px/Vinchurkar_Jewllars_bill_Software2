@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vinchurkar Jewellers Billing</title>
 <meta name="theme-color" content="#B8902F">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="VJ Billing">
@@ -27,12 +28,12 @@ th,td{padding:7px 8px;border-bottom:1px solid var(--line);font-size:13px}.row{di
 #pdfModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;padding:16px;align-items:center;justify-content:center}
 #pdfBox{background:var(--ivory);border-radius:10px;width:100%;max-width:920px;height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.35)}
 #pdfBar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
-#pdfBar b{color:var(--gold);font-family:Georgia,serif}#pdfFrame{flex:1;width:100%;border:0;background:#fff}
-@media(max-width:760px){nav{position:static;width:auto;display:flex;flex-wrap:wrap}main{margin:0;padding:14px}table{display:block;overflow-x:auto}}
+#pdfBar b{color:var(--gold);font-family:Georgia,serif}#pdfFrame{flex:1;width:100%;border:0;background:#fff;-webkit-overflow-scrolling:touch}
+@media(max-width:760px){nav{position:static;width:auto;display:flex;flex-wrap:wrap}main{margin:0;padding:14px}table{display:block;overflow-x:auto}input,select,textarea{font-size:16px}}
 </style></head><body><div id="auth"></div>
 <div id="app"><nav><h2>Vinchurkar<br>Jewellers</h2>
 <button data-v="dash">Dashboard</button><button data-v="bill">New Bill</button><button data-v="search">Search Bill</button>
 <button data-v="history">Invoice History</button><button data-v="reports">Reports</button><button data-v="settings">Settings</button>
 <button id="lock">Lock / Sign out</button><button id="installApp">+ Install App</button></nav><main id="main"></main></div>
-<div id="pdfModal"><div id="pdfBox"><div id="pdfBar"><b id="pdfTitle">Invoice PDF</b><div><button class="p" style="margin:0;padding:6px 12px" id="mPrint">Print</button> <a class="s" id="mDl">Download</a> <button class="s" id="mTab">New Tab</button> <button class="s" id="mClose">Close</button></div></div><iframe id="pdfFrame"></iframe></div></div>
+<div id="pdfModal"><div id="pdfBox"><div id="pdfBar"><b id="pdfTitle">Invoice PDF</b><div><button class="p" style="margin:0;padding:6px 12px" id="mPrint">Print</button> <a class="s" id="mDl">Download</a> <a class="s" id="mTab" target="_blank" rel="noopener">Open Full PDF</a> <button class="s" id="mClose">Close</button></div></div><iframe id="pdfFrame"></iframe></div></div>
 <script src="app.js"></script></body></html>
