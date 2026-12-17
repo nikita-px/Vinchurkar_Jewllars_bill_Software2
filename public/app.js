@@ -64,23 +64,21 @@ async function openPdf(no, download = false) {
       downloadBlobUrl(url, no); setTimeout(() => URL.revokeObjectURL(url), 5000); return;
     }
     const snap = await api('/invoices/' + encodeURIComponent(no));
+    const pdfApiUrl = `/api/invoices/${encodeURIComponent(no)}/pdf`;
     closePdfModal();
     $('#pdfTitle').textContent = `Invoice ${no}`;
     $('#pdfSheet').innerHTML = renderInvoiceHtml(snap);
-    $('#mTab').href = `/api/invoices/${encodeURIComponent(no)}/pdf`;
+    $('#mTab').href = pdfApiUrl;
+    $('#mDl').href = `${pdfApiUrl}?download=1`;
+    $('#mDl').download = `${no}.pdf`;
     if (isMobile()) {
       $('#pdfFrame').style.display = 'none';
       $('#pdfSheet').style.display = 'block';
-      $('#mDl').href = `/api/invoices/${encodeURIComponent(no)}/pdf?download=1`;
-      $('#mDl').download = `${no}.pdf`;
       $('#mPrint').onclick = () => window.print();
     } else {
-      const url = await fetchPdfUrl(no);
-      activePdfUrl = url;
       $('#pdfSheet').style.display = 'none';
       $('#pdfFrame').style.display = 'block';
-      $('#pdfFrame').src = url;
-      $('#mDl').href = url; $('#mDl').download = `${no}.pdf`;
+      $('#pdfFrame').src = pdfApiUrl;
       $('#mPrint').onclick = () => { try { $('#pdfFrame').contentWindow.focus(); $('#pdfFrame').contentWindow.print(); } catch { window.print(); } };
     }
     $('#pdfModal').style.display = 'flex';
@@ -149,27 +147,34 @@ const views = {
   },
   async bill() {
     const st = await api('/settings'); const cats = ['Gold bangles', 'Gold chain', 'Gold ring', 'Gold necklace', 'Gold earrings', 'Gold coin', 'Silver jewellery', 'Other jewellery'];
+    const hasGst = !!String(st.default_gst_pct ?? '').trim();
+    const defTax = hasGst ? String(st.default_gst_pct).trim() : '0';
     const itemHtml = () => `<div class="item"><div class="row">${inp('', 'Item name', 'text', 'data-k="name" placeholder="e.g. Gold Ring"')}<label>Category<select data-k="category">${cats.map(c => `<option>${c}</option>`).join('')}</select></label>
       ${inp('', 'Gross weight (g)', 'text', 'data-k="grossWeight" inputmode="decimal" placeholder="e.g. 10.5"')}${inp('', 'Stone weight (g)', 'text', 'data-k="stoneWeight" inputmode="decimal" value="0"')}${inp('', 'Gold rate / g (₹)', 'text', 'data-k="rate" inputmode="decimal" placeholder="e.g. 7500"')}
       <label>Making type<select data-k="makingType"><option value="FIXED">Fixed ₹</option><option value="PERCENT">% of gold value</option><option value="PER_GRAM">₹ per gram</option></select></label>
       ${inp('', 'Making value', 'text', 'data-k="making" inputmode="decimal" value="0"')}${inp('', 'Stone charge ₹', 'text', 'data-k="stoneCharge" inputmode="decimal" value="0"')}${inp('', 'Other charge ₹', 'text', 'data-k="otherCharge" inputmode="decimal" value="0"')}
-      ${inp('', 'Discount ₹', 'text', 'data-k="discount" inputmode="decimal" value="0"')}${inp('', 'GST % (confirm with your CA)', 'text', `data-k="taxPercent" inputmode="decimal" placeholder="e.g. 3" value="${esc(st.default_gst_pct ?? '')}"`)}${inp('', 'Description (optional)', 'text', 'data-k="description"')}</div>
+      ${inp('', 'Discount ₹', 'text', 'data-k="discount" inputmode="decimal" value="0"')}${inp('', 'GST % (0 if no GST)', 'text', `data-k="taxPercent" inputmode="decimal" placeholder="0" value="${esc(defTax)}"`)}${inp('', 'Description (optional)', 'text', 'data-k="description"')}</div>
       <button class="s rm" type="button">Remove</button></div>`;
-    $('#main').innerHTML = `<h2>New Bill</h2>${!st.default_gst_pct ? '<p class="warn">Set the default GST % in Settings (verify current rates with your accountant). The GST % field below must be filled for each item.</p>' : ''}
+    $('#main').innerHTML = `<h2>New Bill</h2>${!hasGst ? '<p class="warn">GST % is currently set to 0% (no GST). To apply GST, pick a Tax type below and enter GST % (or save default GST % in Settings).</p>' : ''}
       <div class="row">${inp('cn', 'Customer name')}${inp('cm', 'Mobile (10 digits)', 'tel', 'inputmode="tel"')}${inp('ce', 'Email (optional)', 'email')}${inp('cg', 'Customer GSTIN (optional)')}</div>${inp('ca', 'Address')}
       <div id="sug"></div><h3>Items</h3><div id="items">${itemHtml()}</div><button class="s" id="add">+ Add item</button>
       <div class="row"><label>Payment mode<select id="pm"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Cheque</option></select></label>
-      <label>Tax type<select id="intra"><option value="1">Same state (CGST+SGST)</option><option value="0">Other state (IGST)</option></select></label></div>
+      <label>Tax type<select id="intra"><option value="1"${hasGst ? ' selected' : ''}>Same state (CGST+SGST)</option><option value="0">Other state (IGST)</option><option value="none"${!hasGst ? ' selected' : ''}>No GST (0%)</option></select></label></div>
       <button class="p" id="calc">Calculate preview</button> <button class="p" id="save">Save &amp; generate PDF</button><div id="msg"></div><div id="prev"></div>`;
     $('#add').onclick = () => $('#items').insertAdjacentHTML('beforeend', itemHtml());
     $('#items').onclick = e => { if (e.target.classList.contains('rm')) e.target.closest('.item').remove(); };
+    $('#intra').onchange = () => { if (val('intra') === 'none') document.querySelectorAll('[data-k="taxPercent"]').forEach(e => { e.value = '0'; }); };
     $('#cn').oninput = async () => { const q = val('cn'); if (q.length < 2) return $('#sug').innerHTML = ''; const c = await api('/customers?q=' + encodeURIComponent(q));
       $('#sug').innerHTML = c.map((x, i) => `<a data-i="${i}">${esc(x.name)} (${esc(x.mobile)})</a>`).join(' | ');
       $('#sug').querySelectorAll('a').forEach(a => a.onclick = () => { const x = c[a.dataset.i]; $('#cn').value = x.name; $('#cm').value = x.mobile; $('#ca').value = x.address; $('#ce').value = x.email || ''; $('#cg').value = x.gstin || ''; $('#sug').innerHTML = ''; }); };
     const cleanNum = (v, fb = '') => { const s = String(v ?? '').replace(/[,\s₹%g]/gi, ''); return s === '' ? fb : s; };
-    const optNum = new Set(['stoneWeight', 'making', 'stoneCharge', 'otherCharge', 'discount']);
-    const items = () => [...document.querySelectorAll('#items .item')].map(d => Object.fromEntries([...d.querySelectorAll('[data-k]')].map(e => [e.dataset.k, (optNum.has(e.dataset.k) || e.dataset.k === 'grossWeight' || e.dataset.k === 'rate' || e.dataset.k === 'taxPercent') ? cleanNum(e.value, optNum.has(e.dataset.k) ? '0' : '') : e.value])));
-    const payload = () => ({ customer: { name: val('cn'), mobile: val('cm'), email: val('ce'), gstin: val('cg'), address: val('ca') }, items: items(), paymentMode: val('pm'), intraState: val('intra') === '1' });
+    const optNum = new Set(['stoneWeight', 'making', 'stoneCharge', 'otherCharge', 'discount', 'taxPercent']);
+    const items = () => [...document.querySelectorAll('#items .item')].map(d => {
+      const o = Object.fromEntries([...d.querySelectorAll('[data-k]')].map(e => [e.dataset.k, (optNum.has(e.dataset.k) || e.dataset.k === 'grossWeight' || e.dataset.k === 'rate') ? cleanNum(e.value, optNum.has(e.dataset.k) ? '0' : '') : e.value]));
+      if (val('intra') === 'none') o.taxPercent = '0';
+      return o;
+    });
+    const payload = () => ({ customer: { name: val('cn'), mobile: val('cm'), email: val('ce'), gstin: val('cg'), address: val('ca') }, items: items(), paymentMode: val('pm'), intraState: val('intra') !== '0' });
     const renderBreakdown = b => `<h3>Breakdown</h3><table><tr><th>Item</th><th>Net wt</th><th>Gold value</th><th>Making</th><th>Taxable</th><th>Tax</th><th>Amount</th></tr>${b.items.map(i => `<tr><td>${esc(i.name || 'Item')}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.goldValue)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.taxablePaise)}</td><td>${inr(i.taxPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
       <p>Subtotal ${inr(b.subtotal)} · Discount ${inr(b.discount)} · Taxable ${inr(b.taxable)} · CGST ${inr(b.cgst)} · SGST ${inr(b.sgst)} · IGST ${inr(b.igst)} · Rounding ${inr(b.rounding)}</p><h2>Payable ${inr(b.total)}</h2>`;
     $('#calc').onclick = async () => {
@@ -199,8 +204,7 @@ const views = {
             const snap = await api('/invoices/' + encodeURIComponent(r.invoiceNo));
             $('#pdfPreviewWrap').innerHTML = renderInvoiceHtml(snap);
           } else {
-            const url = await fetchPdfUrl(r.invoiceNo);
-            $('#pdfPreviewWrap').innerHTML = `<iframe src="${url}" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+            $('#pdfPreviewWrap').innerHTML = `<iframe src="/api/invoices/${encodeURIComponent(r.invoiceNo)}/pdf" title="Invoice ${esc(r.invoiceNo)}" style="width:100%;height:540px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
           }
         } catch (pdfErr) {
           $('#pdfPreviewWrap').innerHTML = `<p class="err">Preview unavailable (${esc(pdfErr.message)}). Use Open or Download PDF above.</p>`;
