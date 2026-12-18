@@ -1,4 +1,4 @@
-const CACHE = 'vj-billing-v5';
+const CACHE = 'vj-billing-v6';
 const SHELL = ['/', '/index.html', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon.svg'];
 
 self.addEventListener('install', e => {

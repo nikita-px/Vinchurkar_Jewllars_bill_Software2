@@ -195,6 +195,7 @@ api.get('/invoices/:no/pdf', wrap(async (req, res) => {
       'Content-Type': 'application/pdf',
       'Content-Length': String(buf.length),
       'Content-Disposition': `${disp}; filename="${i.invoice_no}.pdf"`,
+      'Content-Security-Policy': "frame-ancestors 'self'",
       'Cache-Control': 'private, max-age=0, must-revalidate'
     });
     res.send(buf);
