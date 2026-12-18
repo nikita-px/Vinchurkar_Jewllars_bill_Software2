@@ -77,12 +77,21 @@ async function openPdfTab(no) {
     else await saveOrSharePdf(no);
   } catch (e) { if (win) win.close(); alert(e.message); }
 }
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 async function attachPreloadedPdf(no, { dlEl, tabEl, shareEl }) {
   try {
     const blob = await fetchPdfBlob(no);
     const url = URL.createObjectURL(blob);
     if (dlEl) { dlEl.href = url; dlEl.download = `${no}.pdf`; dlEl.onclick = null; }
-    if (tabEl) { tabEl.href = url; tabEl.target = '_blank'; tabEl.rel = 'noopener'; tabEl.onclick = null; }
+    if (tabEl) {
+      if (isStandalone()) {
+        tabEl.href = url; tabEl.target = '_blank'; tabEl.removeAttribute('rel');
+        tabEl.onclick = e => { e.preventDefault(); const w = window.open(url, '_blank'); if (!w) location.href = url; };
+      } else {
+        tabEl.href = `/api/invoices/${encodeURIComponent(no)}/pdf`;
+        tabEl.target = '_blank'; tabEl.rel = 'noopener'; tabEl.onclick = null;
+      }
+    }
     if (shareEl && typeof File !== 'undefined' && navigator.canShare) {
       const file = new File([blob], `${no}.pdf`, { type: 'application/pdf' });
       if (navigator.canShare({ files: [file] })) {
