@@ -11,9 +11,9 @@ async function api(p, m = 'GET', b) {
 const inp = (id, label, type = 'text', extra = '') => `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
 const val = id => $('#' + id).value;
 const msg = (t, ok) => { const m = $('#msg'); m.className = ok ? 'ok' : 'err'; m.style.fontWeight = '600'; m.textContent = t; if (t) m.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
-const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
-const isSafari = () => /^((?!chrome|android|crios|fxios|edgios).)*safari/i.test(navigator.userAgent);
-const preferReceipt = () => isMobile() || isSafari();
+const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
+const isWebKit = () => /AppleWebKit/i.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|Firefox|FxiOS/i.test(navigator.userAgent);
+const preferReceipt = () => isMobile() || isWebKit();
 function renderInvoiceHtml(s) {
   const sh = s.shop || {}, c = s.customer || {}, b = s.bill || { items: [] };
   const rows = b.items.map((it, n) => `<tr><td>${n + 1}</td><td><b>${esc(it.name)}</b>${it.category ? ' (' + esc(it.category) + ')' : ''}${it.description ? '<br><small>' + esc(it.description) + '</small>' : ''}<br><small>Tax ${(it.taxBps / 100).toFixed(2)}%</small></td><td>${inr(it.ratePaise)}</td><td>${(it.netMg / 1000).toFixed(3)} g</td><td>${inr(it.makingPaise)}</td><td>${inr((it.stonePaise || 0) + (it.otherPaise || 0))}</td><td>${inr(it.finalPaise - it.taxPaise)}</td></tr>`).join('');
@@ -41,17 +41,45 @@ function renderInvoiceHtml(s) {
     (sh.footer ? `<p style="text-align:center;color:var(--gold);font-size:11px;margin-top:14px">${esc(sh.footer)}</p>` : '') +
     `</div>`;
 }
-async function fetchPdfUrl(no) {
+async function fetchPdfBlob(no) {
   const r = await fetch(`/api/invoices/${encodeURIComponent(no)}/pdf`, { headers: { 'X-VJ': '1' } });
   if (r.status === 401) { let d = {}; try { d = await r.json(); } catch {} showAuth('login', d.error); throw new Error(d.error || 'Please sign in'); }
   if (!r.ok) { let d = {}; try { d = await r.json(); } catch {} throw new Error(d.error || 'Could not generate PDF'); }
-  return URL.createObjectURL(await r.blob());
+  return r.blob();
+}
+async function fetchPdfUrl(no) {
+  return URL.createObjectURL(await fetchPdfBlob(no));
 }
 function downloadBlobUrl(url, no) {
   const a = document.createElement('a'); a.href = url; a.download = `${no}.pdf`; document.body.appendChild(a); a.click(); a.remove();
 }
+async function saveOrSharePdf(no) {
+  try {
+    const blob = await fetchPdfBlob(no);
+    const file = new File([blob], `${no}.pdf`, { type: 'application/pdf' });
+    if (isMobile() && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: `Invoice ${no}` });
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    downloadBlobUrl(url, no);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    if (e && e.name !== 'AbortError') alert(e.message || 'Could not save PDF');
+  }
+}
+async function openPdfTab(no) {
+  const win = window.open('', '_blank');
+  if (win) { try { win.document.title = `Invoice ${no}`; win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px">Loading PDF...</p>'; } catch {} }
+  try {
+    const url = await fetchPdfUrl(no);
+    if (win) win.location.replace(url);
+    else await saveOrSharePdf(no);
+  } catch (e) { if (win) win.close(); alert(e.message); }
+}
 let activePdfUrl = null;
 function closePdfModal() {
+  document.body.classList.remove('printing-modal');
   $('#pdfModal').style.display = 'none';
   $('#pdfFrame').src = 'about:blank';
   $('#pdfSheet').innerHTML = '';
@@ -61,16 +89,16 @@ $('#mClose').onclick = closePdfModal;
 $('#pdfModal').onclick = e => { if (e.target.id === 'pdfModal') closePdfModal(); };
 async function openPdf(no, download = false) {
   try {
-    if (download) {
-      const url = await fetchPdfUrl(no);
-      downloadBlobUrl(url, no); setTimeout(() => URL.revokeObjectURL(url), 5000); return;
-    }
+    if (download) return await saveOrSharePdf(no);
     const snap = await api('/invoices/' + encodeURIComponent(no));
     const pdfApiUrl = `/api/invoices/${encodeURIComponent(no)}/pdf`;
     closePdfModal();
+    document.body.classList.add('printing-modal');
     $('#pdfTitle').textContent = `Invoice ${no}`;
     $('#pdfSheet').innerHTML = renderInvoiceHtml(snap);
+    $('#mTab').onclick = e => { e.preventDefault(); openPdfTab(no); };
     $('#mTab').href = pdfApiUrl;
+    $('#mDl').onclick = e => { e.preventDefault(); saveOrSharePdf(no); };
     $('#mDl').href = `${pdfApiUrl}?download=1`;
     $('#mDl').download = `${no}.pdf`;
     if (preferReceipt()) {
@@ -131,9 +159,10 @@ const bars = (data, h = 160) => { const mx = Math.max(1, ...data.map(d => d.valu
     return `<rect x="${i * w + 4}" y="${h - bh}" width="${w - 6}" height="${bh}" fill="#B8902F"><title>${esc(d.label)}: ${inr(d.value)}</title></rect>${data.length <= 16 ? `<text x="${i * w + w / 2}" y="${h + 14}" font-size="9" text-anchor="middle">${esc(d.label.slice(5))}</text>` : ''}`; }).join('') + '</svg>'; };
 const invTable = rows => `<table><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Mobile</th><th>Mode</th><th>Total</th><th>Status</th><th></th></tr>` +
   rows.map(r => `<tr><td>${esc(r.invoice_no)}</td><td>${r.invoice_date}</td><td>${esc(r.customer)}</td><td>${esc(r.mobile)}</td><td>${esc(r.payment_mode)}</td><td>${inr(r.total_paise)}</td><td>${r.status}</td>
-  <td><a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf" data-pdf="${esc(r.invoice_no)}">View PDF</a> · <a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf?download=1" download="${esc(r.invoice_no)}.pdf">Download</a>${r.status === 'FINAL' ? ` · <a data-cancel="${esc(r.invoice_no)}">Cancel</a>` : ''}</td></tr>`).join('') + '</table>';
+  <td><a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf" data-pdf="${esc(r.invoice_no)}">View PDF</a> · <a href="/api/invoices/${encodeURIComponent(r.invoice_no)}/pdf?download=1" data-dl="${esc(r.invoice_no)}">Download</a>${r.status === 'FINAL' ? ` · <a data-cancel="${esc(r.invoice_no)}">Cancel</a>` : ''}</td></tr>`).join('') + '</table>';
 function bindCancel(reload) {
   document.querySelectorAll('[data-pdf]').forEach(a => a.onclick = e => { e.preventDefault(); openPdf(a.dataset.pdf, false); });
+  document.querySelectorAll('[data-dl]').forEach(a => a.onclick = e => { e.preventDefault(); saveOrSharePdf(a.dataset.dl); });
   document.querySelectorAll('[data-cancel]').forEach(a => a.onclick = async () => { const reason = prompt('Reason for cancelling ' + a.dataset.cancel + '?'); if (!reason) return;
     try { await api(`/invoices/${encodeURIComponent(a.dataset.cancel)}/cancel`, 'POST', { reason }); reload(); } catch (e) { alert(e.message); } });
 }
@@ -200,11 +229,13 @@ const views = {
         const pdfUrl = `/api/invoices/${encodeURIComponent(r.invoiceNo)}/pdf`;
         $('#prev').innerHTML = `<div class="item"><h3>Invoice ${esc(r.invoiceNo)} Saved (${inr(r.total)})</h3>
           <button class="p" id="openPdf">Print / View</button>
-          <a class="s" style="margin-left:8px" href="${pdfUrl}" target="_blank" rel="noopener">Open Full PDF</a>
-          <a class="s" style="margin-left:8px" href="${pdfUrl}?download=1" download="${esc(r.invoiceNo)}.pdf">Download PDF</a>
+          <button class="s" id="openTabPdf" style="margin-left:8px">Open Full PDF</button>
+          <button class="s" id="dlPdf" style="margin-left:8px">${isMobile() ? 'Save / Share PDF' : 'Download PDF'}</button>
           <button class="s" id="toggleReceipt" style="margin-left:8px">Receipt View</button>
           <div id="pdfPreviewWrap" style="margin-top:12px"></div></div>`;
         $('#openPdf').onclick = () => openPdf(r.invoiceNo, false);
+        $('#openTabPdf').onclick = () => openPdfTab(r.invoiceNo);
+        $('#dlPdf').onclick = () => saveOrSharePdf(r.invoiceNo);
         let snapCache = null, showingReceipt = preferReceipt();
         const showWrap = async () => {
           try {
@@ -251,8 +282,10 @@ const views = {
       $('#res').innerHTML = `<h3>${esc(s.invoiceNo)} ${s.status === 'CANCELLED' ? '(CANCELLED: ' + esc(s.cancelReason) + ')' : ''}</h3><p>${s.invoiceDate} · ${esc(s.paymentMode)}<br><b>${esc(s.customer.name)}</b>, ${esc(s.customer.address)}<br>${esc(s.customer.mobile)}</p>
       <table><tr><th>Item</th><th>Net wt</th><th>Rate/g</th><th>Making</th><th>Amount</th></tr>${s.bill.items.map(i => `<tr><td>${esc(i.name)}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.ratePaise)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
       <p>CGST ${inr(s.bill.cgst)} · SGST ${inr(s.bill.sgst)} · IGST ${inr(s.bill.igst)} · Rounding ${inr(s.bill.rounding)}</p><h3>Payable ${inr(s.bill.total)}</h3>
-      <button class="p" id="sView">View / Print PDF</button> <a class="s" href="/api/invoices/${encodeURIComponent(s.invoiceNo)}/pdf" target="_blank" rel="noopener">Open Full PDF</a> <a class="s" href="/api/invoices/${encodeURIComponent(s.invoiceNo)}/pdf?download=1" download="${esc(s.invoiceNo)}.pdf">Download PDF</a>`;
-      $('#sView').onclick = () => openPdf(s.invoiceNo, false); } catch (e) { $('#res').innerHTML = ''; msg(e.message); } };
+      <button class="p" id="sView">View / Print PDF</button> <button class="s" id="sTab">Open Full PDF</button> <button class="s" id="sDl">${isMobile() ? 'Save / Share PDF' : 'Download PDF'}</button>`;
+      $('#sView').onclick = () => openPdf(s.invoiceNo, false);
+      $('#sTab').onclick = () => openPdfTab(s.invoiceNo);
+      $('#sDl').onclick = () => saveOrSharePdf(s.invoiceNo); } catch (e) { $('#res').innerHTML = ''; msg(e.message); } };
   },
   async history() {
     $('#main').innerHTML = `<h2>Invoice History</h2><div class="row">${inp('q', 'Invoice / name / mobile')}${inp('from', 'From', 'date')}${inp('to', 'To', 'date')}<label>Mode<select id="mode"><option value="">All</option><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Cheque</option></select></label></div><button class="p" id="f">Filter</button><div id="list"></div>`;
