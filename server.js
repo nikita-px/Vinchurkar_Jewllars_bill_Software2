@@ -170,7 +170,7 @@ api.post('/invoices', wrap(async (req, res) => {
       await audit('INVOICE_CREATED', invoiceNo, q); return { invoiceNo, total: bill.total };
     });
     res.json(inv);
-  } catch (e) { console.error('create invoice:', e.message); fail(res, 400, /Invalid|must|exceeds|Add at least|Too many/.test(e.message) ? e.message : 'Could not save invoice'); }
+  } catch (e) { console.error('create invoice:', e.message); fail(res, 400, /Invalid|must|exceeds|Add at least|Too many/.test(e.message) ? e.message : `Could not save invoice (${e.message})`); }
 }));
 const listSql = `SELECT i.invoice_no,i.invoice_date,i.payment_mode,i.status,i.total_paise,c.name customer,c.mobile FROM invoices i JOIN customers c ON c.id=i.customer_id`;
 api.get('/invoices', wrap(async (req, res) => {

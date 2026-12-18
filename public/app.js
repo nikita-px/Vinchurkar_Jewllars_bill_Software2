@@ -77,12 +77,29 @@ async function openPdfTab(no) {
     else await saveOrSharePdf(no);
   } catch (e) { if (win) win.close(); alert(e.message); }
 }
+async function attachPreloadedPdf(no, { dlEl, tabEl, shareEl }) {
+  try {
+    const blob = await fetchPdfBlob(no);
+    const url = URL.createObjectURL(blob);
+    if (dlEl) { dlEl.href = url; dlEl.download = `${no}.pdf`; dlEl.onclick = null; }
+    if (tabEl) { tabEl.href = url; tabEl.target = '_blank'; tabEl.rel = 'noopener'; tabEl.onclick = null; }
+    if (shareEl && typeof File !== 'undefined' && navigator.canShare) {
+      const file = new File([blob], `${no}.pdf`, { type: 'application/pdf' });
+      if (navigator.canShare({ files: [file] })) {
+        shareEl.style.display = 'inline-block';
+        shareEl.onclick = () => navigator.share({ files: [file], title: `Invoice ${no}` }).catch(() => {});
+      }
+    }
+    return url;
+  } catch { return null; }
+}
 let activePdfUrl = null;
 function closePdfModal() {
   document.body.classList.remove('printing-modal');
   $('#pdfModal').style.display = 'none';
   $('#pdfFrame').src = 'about:blank';
   $('#pdfSheet').innerHTML = '';
+  $('#mShare').style.display = 'none';
   if (activePdfUrl) { URL.revokeObjectURL(activePdfUrl); activePdfUrl = null; }
 }
 $('#mClose').onclick = closePdfModal;
@@ -112,6 +129,7 @@ async function openPdf(no, download = false) {
       $('#mPrint').onclick = () => { try { $('#pdfFrame').contentWindow.focus(); $('#pdfFrame').contentWindow.print(); } catch { window.print(); } };
     }
     $('#pdfModal').style.display = 'flex';
+    activePdfUrl = await attachPreloadedPdf(no, { dlEl: $('#mDl'), tabEl: $('#mTab'), shareEl: $('#mShare') });
   } catch (e) { alert(e.message); }
 }
 
@@ -229,13 +247,15 @@ const views = {
         const pdfUrl = `/api/invoices/${encodeURIComponent(r.invoiceNo)}/pdf`;
         $('#prev').innerHTML = `<div class="item"><h3>Invoice ${esc(r.invoiceNo)} Saved (${inr(r.total)})</h3>
           <button class="p" id="openPdf">Print / View</button>
-          <button class="s" id="openTabPdf" style="margin-left:8px">Open Full PDF</button>
-          <button class="s" id="dlPdf" style="margin-left:8px">${isMobile() ? 'Save / Share PDF' : 'Download PDF'}</button>
+          <button class="s" id="sharePdf" style="display:none;margin-left:8px">Share PDF</button>
+          <a class="s" id="openTabPdf" style="margin-left:8px" href="${pdfUrl}" target="_blank" rel="noopener">Open Full PDF</a>
+          <a class="s" id="dlPdf" style="margin-left:8px" href="${pdfUrl}?download=1" download="${esc(r.invoiceNo)}.pdf">Download PDF</a>
           <button class="s" id="toggleReceipt" style="margin-left:8px">Receipt View</button>
           <div id="pdfPreviewWrap" style="margin-top:12px"></div></div>`;
         $('#openPdf').onclick = () => openPdf(r.invoiceNo, false);
-        $('#openTabPdf').onclick = () => openPdfTab(r.invoiceNo);
-        $('#dlPdf').onclick = () => saveOrSharePdf(r.invoiceNo);
+        $('#openTabPdf').onclick = e => { e.preventDefault(); openPdfTab(r.invoiceNo); };
+        $('#dlPdf').onclick = e => { e.preventDefault(); saveOrSharePdf(r.invoiceNo); };
+        attachPreloadedPdf(r.invoiceNo, { dlEl: $('#dlPdf'), tabEl: $('#openTabPdf'), shareEl: $('#sharePdf') });
         let snapCache = null, showingReceipt = preferReceipt();
         const showWrap = async () => {
           try {
@@ -282,10 +302,11 @@ const views = {
       $('#res').innerHTML = `<h3>${esc(s.invoiceNo)} ${s.status === 'CANCELLED' ? '(CANCELLED: ' + esc(s.cancelReason) + ')' : ''}</h3><p>${s.invoiceDate} · ${esc(s.paymentMode)}<br><b>${esc(s.customer.name)}</b>, ${esc(s.customer.address)}<br>${esc(s.customer.mobile)}</p>
       <table><tr><th>Item</th><th>Net wt</th><th>Rate/g</th><th>Making</th><th>Amount</th></tr>${s.bill.items.map(i => `<tr><td>${esc(i.name)}</td><td>${(i.netMg / 1000).toFixed(3)} g</td><td>${inr(i.ratePaise)}</td><td>${inr(i.makingPaise)}</td><td>${inr(i.finalPaise)}</td></tr>`).join('')}</table>
       <p>CGST ${inr(s.bill.cgst)} · SGST ${inr(s.bill.sgst)} · IGST ${inr(s.bill.igst)} · Rounding ${inr(s.bill.rounding)}</p><h3>Payable ${inr(s.bill.total)}</h3>
-      <button class="p" id="sView">View / Print PDF</button> <button class="s" id="sTab">Open Full PDF</button> <button class="s" id="sDl">${isMobile() ? 'Save / Share PDF' : 'Download PDF'}</button>`;
+      <button class="p" id="sView">View / Print PDF</button> <button class="s" id="sShare" style="display:none">Share PDF</button> <a class="s" id="sTab" href="/api/invoices/${encodeURIComponent(s.invoiceNo)}/pdf" target="_blank" rel="noopener">Open Full PDF</a> <a class="s" id="sDl" href="/api/invoices/${encodeURIComponent(s.invoiceNo)}/pdf?download=1" download="${esc(s.invoiceNo)}.pdf">Download PDF</a>`;
       $('#sView').onclick = () => openPdf(s.invoiceNo, false);
-      $('#sTab').onclick = () => openPdfTab(s.invoiceNo);
-      $('#sDl').onclick = () => saveOrSharePdf(s.invoiceNo); } catch (e) { $('#res').innerHTML = ''; msg(e.message); } };
+      $('#sTab').onclick = e => { e.preventDefault(); openPdfTab(s.invoiceNo); };
+      $('#sDl').onclick = e => { e.preventDefault(); saveOrSharePdf(s.invoiceNo); };
+      attachPreloadedPdf(s.invoiceNo, { dlEl: $('#sDl'), tabEl: $('#sTab'), shareEl: $('#sShare') }); } catch (e) { $('#res').innerHTML = ''; msg(e.message); } };
   },
   async history() {
     $('#main').innerHTML = `<h2>Invoice History</h2><div class="row">${inp('q', 'Invoice / name / mobile')}${inp('from', 'From', 'date')}${inp('to', 'To', 'date')}<label>Mode<select id="mode"><option value="">All</option><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Cheque</option></select></label></div><button class="p" id="f">Filter</button><div id="list"></div>`;
